@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember+ Hex Decoder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: precise, instrument-like, calm — sibling of the SW-P-08 decoder
+   IDEA: a protocol analyser printout: S101 frame as a byte ribbon, Glow payload as an indented element tree
+   PICTURE: the live decoder itself — ribbon, element list, expandable BER tree
+   COLOUR and TYPE: white / ink, carmine for framing + errors, prussian for Glow fields; Literata + Plex Mono
+   LAYOUT: modest title, input, one control row, results, reference tables below */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e7e9ee);--mute:light-dark(#5b6170,#9aa1b0);
+--line:light-dark(#dde1e8,#262c36);--panel:light-dark(#f5f7fa,#161a21);
+--car:light-dark(#c1121f,#ff5a63);--carbg:light-dark(#fde8ea,#3a1518);
+--pru:light-dark(#0b4f8a,#6fb3f2);--prubg:light-dark(#e6f0f9,#132538);--prubg2:light-dark(#d4e4f3,#1a3150);
+--ok:light-dark(#1d6b3a,#6fd49a);--warn:light-dark(#8a5a00,#f0c060);--frm:light-dark(#eceef2,#20252e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Literata,Georgia,serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 8px;font-weight:600;text-wrap:balance}
+h2{font-size:24px;margin:0 0 12px;font-weight:600}
+h3.sub{font-size:17px;margin:26px 0 8px;font-weight:600}
+.lede{color:var(--mute);margin:0 0 20px;max-width:72ch}
+.lede a,.small a{color:var(--pru)}
+.mono,textarea,code,.cell b{font-family:"IBM Plex Mono",ui-monospace,monospace}
+textarea{width:100%;min-height:120px;font-size:16px;padding:14px;border:1.5px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);resize:vertical}
+textarea:focus,button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--pru);outline-offset:2px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+button,.seg label{font:inherit;font-size:14px;min-height:44px;padding:0 14px;border:1.5px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover{border-color:var(--pru)}
+select{font:inherit;font-size:16px;min-height:44px;padding:0 36px 0 12px;border:1.5px solid var(--line);border-radius:8px;background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%237a8090' stroke-width='1.6'/%3E%3C/svg%3E") no-repeat right 12px center;color:var(--ink);appearance:none;cursor:pointer;margin-right:8px;max-width:100%}
+select:focus-visible{outline:3px solid var(--pru);outline-offset:2px}
+.seg{display:inline-flex;border:1.5px solid var(--line);border-radius:8px;overflow:hidden}
+.seg input{position:absolute;opacity:0}.seg label{border:0;border-radius:0;display:flex;align-items:center}
+.seg input:checked+label{background:var(--pru);color:var(--bg)}
+.seg input:focus-visible+label{outline:3px solid var(--pru);outline-offset:-3px}
+.small{font-size:14px;color:var(--mute)}
+.sum{margin:18px 0 8px;font-size:15px}
+.card{border:1.5px solid var(--line);border-radius:10px;margin:14px 0;overflow:hidden}
+.card.bad{border-color:var(--car)}
+.hd{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:baseline;padding:14px 16px;background:var(--panel)}
+.hd h3{margin:0;font-size:20px;font-weight:600}
+.hd .code{font-family:"IBM Plex Mono",monospace;color:var(--car);font-weight:600}
+.chip{font-size:13px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
+.chip.ok{color:var(--ok);border-color:currentColor}.chip.err{color:var(--car);border-color:currentColor}.chip.warn{color:var(--warn);border-color:currentColor}
+.rib{display:flex;flex-wrap:wrap;gap:4px;padding:14px 16px}
+.cell{display:flex;flex-direction:column;border-radius:6px;padding:6px 8px;background:var(--prubg);max-width:100%}
+.cell:nth-child(even of .m){background:var(--prubg2)}
+.cell b{font-size:15px;font-weight:600;letter-spacing:.02em;overflow-wrap:anywhere}
+.cell span{font-size:13px;color:var(--mute);line-height:1.25}
+.cell.f{background:var(--frm)}.cell.c{background:var(--carbg)}.cell.c b{color:var(--car)}
+.cell.e{background:var(--carbg);outline:1.5px dashed var(--car)}
+.els{padding:4px 16px 12px}
+.el{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:2px 12px;padding:7px 0;border-top:1px solid var(--line);font-size:15px}
+.el:first-child{border-top:0}
+.el .k{font-weight:600;color:var(--car)}.el .k.p{color:var(--pru)}.el .k.n{color:var(--ink)}
+.el .t{overflow-wrap:anywhere}
+.el .pa{font-family:"IBM Plex Mono",monospace;font-weight:600;margin-right:8px}
+.el .x{display:block;font-size:13px;color:var(--mute)}
+.el.bad .t{color:var(--car)}
+.ber{margin:0 16px 14px;border:1px solid var(--line);border-radius:8px}
+.ber>summary{padding:10px 12px;cursor:pointer;font-size:14px;min-height:44px;display:flex;align-items:center}
+.tree{font-family:"IBM Plex Mono",monospace;font-size:13px;padding:0 0 8px;overflow-x:auto}
+.tr{display:grid;grid-template-columns:3.6em 17em minmax(0,1fr);gap:12px;padding:3px 12px;white-space:nowrap}
+.tr:nth-child(odd){background:var(--panel)}
+.tr .o{color:var(--mute);text-align:right}.tr .b{color:var(--pru);overflow:hidden;text-overflow:ellipsis}
+.tr .d{white-space:pre;padding-left:calc(var(--d)*2ch)}.tr .d i{font-style:normal;color:var(--mute)}.tr .d em{font-style:normal;font-weight:600}
+.tr.bad .d{color:var(--car)}
+.wire{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px 16px}
+.wire code{background:var(--panel);padding:8px 10px;border-radius:6px;font-size:14px;overflow-wrap:anywhere}
+.note{padding:0 16px 14px;font-size:14px;color:var(--mute);margin:0}
+.tools{margin:4px 0 10px}.chk{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-size:14px;cursor:pointer}.chk input{width:18px;height:18px;accent-color:var(--pru)}
+.clist{border:1.5px solid var(--line);border-radius:10px;overflow:hidden}
+.row{border-top:1px solid var(--line)}.row:first-child{border-top:0}
+.row.bad{background:var(--carbg)}
+.ln{display:grid;grid-template-columns:2.6em minmax(8em,15em) minmax(0,1fr) auto;gap:10px;align-items:center;min-height:40px;padding:4px 12px;font-size:14px;list-style:none;cursor:pointer}
+div.row .ln{cursor:default}
+.ln::-webkit-details-marker{display:none}
+summary.ln:hover{background:var(--panel)}summary.ln:focus-visible{outline:3px solid var(--pru);outline-offset:-3px}
+.ln .n{color:var(--mute);text-align:right;font-variant-numeric:tabular-nums}
+.ln .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ln .sm{font-family:"IBM Plex Mono",monospace;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ln .st{white-space:nowrap;font-size:13px}.ln .st.ok{color:var(--ok)}.ln .st.err{color:var(--car);font-weight:600}
+details.row[open]>summary{background:var(--panel)}
+details.row>.card{margin:0 10px 12px}
+.ref{background:var(--panel)}
+.ref table{background:var(--bg);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:7px 10px;border-top:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--mute);font-weight:400}
+td.h{font-family:"IBM Plex Mono",monospace;white-space:nowrap;color:var(--pru)}
+.ref input[type=search]{font:inherit;font-size:16px;min-height:44px;padding:0 12px;border:1.5px solid var(--line);border-radius:8px;width:min(100%,360px);background:var(--bg);color:var(--ink)}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+@media(prefers-reduced-motion:no-preference){.card{animation:in .25s ease-out}@keyframes in{from{opacity:0;transform:translateY(4px)}}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute);font-family:Literata,serif}.stack td:empty{display:none}
+.ln{grid-template-columns:2em minmax(0,1fr) auto;row-gap:2px}.ln .sm{grid-column:2/4;grid-row:2}
+.el{grid-template-columns:minmax(0,1fr)}
+.tr{grid-template-columns:3.2em minmax(0,1fr);row-gap:0;white-space:normal}.tr .b{grid-column:2;grid-row:2;font-size:12px}.tr .d{white-space:pre-wrap;overflow-wrap:anywhere;padding-left:calc(var(--d)*.8ch)}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head>
+<body>
+<section class="band"><div class="wrap">
+<h1>Ember+ hex decoder</h1>
+<p class="lede">Paste Ember+ traffic in hex: S101 frames from a capture, a bare S101 message, or raw BER Glow data. Frames are unescaped, CRC-checked and reassembled across packets; the Glow payload is decoded field by field with element paths.</p>
+<label for="in" class="small">Hex bytes (spaces, commas, <span class="mono">0x</span>, <span class="mono">\x</span> or none)</label>
+<textarea id="in" spellcheck="false" autocomplete="off"></textarea>
+<div class="bar">
+<select id="ex" aria-label="Load an example"></select>
+<span class="small">View</span>
+<div class="seg" role="radiogroup" aria-label="View"><input type="radio" name="vw" id="vw-auto" value="auto" checked><label for="vw-auto">Auto</label><input type="radio" name="vw" id="vw-detailed" value="detailed"><label for="vw-detailed">Detailed</label><input type="radio" name="vw" id="vw-compact" value="compact"><label for="vw-compact">Compact</label></div>
+<label class="chk"><input type="checkbox" id="openber"> Open BER trees</label>
+<button id="clr" type="button">Clear</button>
+</div>
+<div id="out" aria-live="polite"></div>
+</div></section>
+
+<section class="band ref" id="reference"><div class="wrap">
+<h2>Reference</h2>
+<p class="small" style="max-width:78ch">Glow DTD 2.50 (Ember+ 1.4+: templates, null values, sparse field mask), from Lawo’s official Ember+ specification and GlowDtd.asn1. All Glow tags are explicit, so each <span class="mono">[n]</span> field wraps a complete inner TLV. Application tags are unique across the DTD, so the first byte of an element already tells you its type.</p>
+<h3 class="sub">S101 framing</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>Byte(s)</th><th>Name</th><th>Meaning</th></tr></thead><tbody id="rs"></tbody></table></div>
+<h3 class="sub">Glow types</h3>
+<div class="bar"><input id="q" type="search" placeholder="Filter by tag, byte or name" aria-label="Filter Glow types"></div>
+<div class="scroll"><table class="stack"><thead><tr><th>First byte</th><th>Tag</th><th>Type</th><th>Fields</th></tr></thead><tbody id="rt"></tbody></table></div>
+<h3 class="sub">Enumerations</h3>
+<div class="scroll"><table class="stack"><thead><tr><th>Used by</th><th>Values</th></tr></thead><tbody id="re"></tbody></table></div>
+<p class="small">Sources: <a href="https://github.com/Lawo/ember-plus">Lawo/ember-plus</a> — “Ember+ Documentation.pdf” (v2.50), GlowDtd.asn1, libember Real.hpp (REAL encoding); <a href="https://github.com/evs-broadcast/node-emberplus">evs-broadcast/node-emberplus</a> s101.js (framing, CRC). REAL values use Lawo’s convention: the mantissa is normalised so its leading 1 is the binary point (value = 1.f × 2<sup>e</sup>), which differs from a plain X.690 reading.</p>
+</div></section>
+
+<script>
+{
+// ================= schema =================
+const EN={
+ access:{0:'none',1:'read',2:'write',3:'readWrite'},
+ ptype:{1:'integer',2:'real',3:'string',4:'boolean',5:'trigger',6:'enum',7:'octets'},
+ cmd:{30:'Subscribe',31:'Unsubscribe',32:'GetDirectory',33:'Invoke'},
+ ff:{'-2':'sparse','-1':'all',0:'default',1:'identifier',2:'description',3:'tree',4:'value',5:'connections'},
+ mtype:{0:'oneToN',1:'oneToOne',2:'nToN'},maddr:{0:'linear',1:'nonLinear'},
+ cop:{0:'absolute',1:'connect',2:'disconnect'},cdisp:{0:'tally',1:'modified',2:'pending',3:'locked'},
+ sfmt:{0:'unsignedInt8',2:'unsignedInt16BigEndian',3:'unsignedInt16LittleEndian',4:'unsignedInt32BigEndian',5:'unsignedInt32LittleEndian',6:'unsignedInt64BigEndian',7:'unsignedInt64LittleEndian',8:'signedInt8',10:'signedInt16BigEndian',11:'signedInt16LittleEndian',12:'signedInt32BigEndian',13:'signedInt32LittleEndian',14:'signedInt64BigEndian',15:'signedInt64LittleEndian',20:'ieeeFloat32BigEndian',21:'ieeeFloat32LittleEndian',22:'ieeeFloat64BigEndian',23:'ieeeFloat64LittleEndian'}
+};
+const ENU=[['Command number','cmd'],['Command dirFieldMask (FieldFlags)','ff'],['Parameter access','access'],['Parameter type / TupleItemDescription type','ptype'],['Matrix type','mtype'],['Matrix addressingMode','maddr'],['Connection operation','cop'],['Connection disposition','cdisp'],['StreamDescription format','sfmt']];
+const NUM={0:['number','i']},PATH={0:['path','o']};
+const ELF={1:['contents','c'],2:['children','ch']};
+const APP={
+0:{n:'Root',d:'CHOICE: RootElementCollection, StreamCollection or InvocationResult'},
+1:{n:'Parameter',f:{...NUM,1:['contents','c:P'],2:['children','ch']}},
+2:{n:'Command',f:{0:['number','e:cmd'],1:['dirFieldMask','e:ff'],2:['invocation','el']}},
+3:{n:'Node',f:{...NUM,1:['contents','c:N'],2:['children','ch']}},
+4:{n:'ElementCollection',coll:1,d:'SEQUENCE OF [0] Element'},
+5:{n:'StreamEntry',f:{0:['streamIdentifier','i'],1:['streamValue','v']}},
+6:{n:'StreamCollection',coll:1,d:'SEQUENCE OF [0] StreamEntry'},
+7:{n:'StringIntegerPair',f:{0:['entryString','s'],1:['entryInteger','i']}},
+8:{n:'StringIntegerCollection',coll:1,d:'SEQUENCE OF [0] StringIntegerPair'},
+9:{n:'QualifiedParameter',f:{...PATH,1:['contents','c:P'],2:['children','ch']}},
+10:{n:'QualifiedNode',f:{...PATH,1:['contents','c:N'],2:['children','ch']}},
+11:{n:'RootElementCollection',coll:1,d:'SEQUENCE OF [0] RootElement'},
+12:{n:'StreamDescription',f:{0:['format','e:sfmt'],1:['offset','i']}},
+13:{n:'Matrix',f:{...NUM,1:['contents','c:M'],2:['children','ch'],3:['targets','q'],4:['sources','q'],5:['connections','q']}},
+14:{n:'Target',f:{0:['number','i']}},
+15:{n:'Source',f:{0:['number','i']}},
+16:{n:'Connection',f:{0:['target','i'],1:['sources','o'],2:['operation','e:cop'],3:['disposition','e:cdisp']}},
+17:{n:'QualifiedMatrix',f:{...PATH,1:['contents','c:M'],2:['children','ch'],3:['targets','q'],4:['sources','q'],5:['connections','q']}},
+18:{n:'Label',f:{0:['basePath','o'],1:['description','s']}},
+19:{n:'Function',f:{...NUM,1:['contents','c:F'],2:['children','ch']}},
+20:{n:'QualifiedFunction',f:{...PATH,1:['contents','c:F'],2:['children','ch']}},
+21:{n:'TupleItemDescription',f:{0:['type','e:ptype'],1:['name','s']}},
+22:{n:'Invocation',f:{0:['invocationId','i'],1:['arguments','t']}},
+23:{n:'InvocationResult',f:{0:['invocationId','i'],1:['success','b'],2:['result','t']}},
+24:{n:'Template',f:{...NUM,1:['element','el'],2:['description','s']}},
+25:{n:'QualifiedTemplate',f:{...PATH,1:['element','el'],2:['description','s']}}
+};
+const CON={
+P:{n:'ParameterContents',f:{0:['identifier','s'],1:['description','s'],2:['value','v'],3:['minimum','v'],4:['maximum','v'],5:['access','e:access'],6:['format','s'],7:['enumeration','s'],8:['factor','i'],9:['isOnline','b'],10:['formula','s'],11:['step','i'],12:['default','v'],13:['type','e:ptype'],14:['streamIdentifier','i'],15:['enumMap','el'],16:['streamDescriptor','el'],17:['schemaIdentifiers','s'],18:['templateReference','o']}},
+N:{n:'NodeContents',f:{0:['identifier','s'],1:['description','s'],2:['isRoot','b'],3:['isOnline','b'],4:['schemaIdentifiers','s'],5:['templateReference','o']}},
+M:{n:'MatrixContents',f:{0:['identifier','s'],1:['description','s'],2:['type','e:mtype'],3:['addressingMode','e:maddr'],4:['targetCount','i'],5:['sourceCount','i'],6:['maximumTotalConnects','i'],7:['maximumConnectsPerTarget','i'],8:['parametersLocation','v'],9:['gainParameterNumber','i'],10:['labels','q'],11:['schemaIdentifiers','s'],12:['templateReference','o']}},
+F:{n:'FunctionContents',f:{0:['identifier','s'],1:['description','s'],2:['arguments','q'],3:['result','q'],4:['templateReference','o']}}
+};
+const UNI={1:'BOOLEAN',2:'INTEGER',4:'OCTET STRING',5:'NULL',9:'REAL',12:'UTF8String',13:'RELATIVE-OID',16:'SEQUENCE',17:'SET'};
+
+// ================= helpers =================
+const hx=(v,w=2)=>v.toString(16).toUpperCase().padStart(w,'0');
+const sp=a=>a.map(x=>hx(x)).join(' ');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TD=new TextDecoder('utf-8',{fatal:false});
+const CRCT=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?(c>>>1)^0x8408:c>>>1;CRCT.push(c)}
+const crc=b=>{let c=0xffff;for(const x of b)c=((c>>>8)^CRCT[(c^x)&255])&0xffff;return c};
+
+// ================= BER parse =================
+function tlv(b,i,end){
+  const n={o:i,kids:[]};
+  const t=b[i];n.cls=t>>6;n.cons=!!(t&0x20);let tag=t&31;let j=i+1;
+  if(tag===31){tag=0;let c;do{if(j>=end){n.err='tag runs past the end';n.hl=j-i;n.cs=n.ce=n.end=end;n.tag=tag;return n}c=b[j++];tag=tag*128+(c&127)}while(c&128)}
+  n.tag=tag;
+  if(j>=end){n.err='length byte missing';n.hl=j-i;n.cs=n.ce=n.end=end;return n}
+  let l=b[j++];
+  if(l===0x80){n.indef=true;n.hl=j-i;n.cs=j;if(!n.cons)n.err='indefinite length on a primitive';
+    let k=j;while(k<end){if(b[k]===0&&b[k+1]===0){n.ce=k;n.end=k+2;return n}const c=tlv(b,k,end);n.kids.push(c);if(c.end<=k)break;k=c.end}
+    n.err='end-of-contents (00 00) missing';n.ce=n.end=end;return n}
+  if(l&0x80){const nb=l&127;l=0;for(let q=0;q<nb;q++){if(j>=end){n.err='length runs past the end';break}l=l*256+b[j++]}}
+  n.hl=j-i;n.cs=j;n.len=l;n.ce=j+l;
+  if(n.ce>end){n.err=`length ${l} but only ${end-j} byte${end-j===1?'':'s'} left`;n.ce=end}
+  n.end=n.ce;
+  if(n.cons){let k=n.cs;while(k<n.ce){const c=tlv(b,k,n.ce);n.kids.push(c);if(c.end<=k)break;k=c.end}}
+  return n}
+function parseAll(b){const out=[];let k=0;while(k<b.length){const n=tlv(b,k,b.length);out.push(n);if(n.end<=k)break;k=n.end}return out}
+
+function int(c){if(!c.length)return 0;let x=0n;for(const v of c)x=x*256n+BigInt(v);if(c[0]&0x80)x-=1n<<BigInt(8*c.length);return Number.isSafeInteger(Number(x))?Number(x):x}
+function real(c){
+  if(!c.length)return 0;const p=c[0];
+  if(c.length===1){if(p===0x40)return Infinity;if(p===0x41)return-Infinity;if(p===0x42)return NaN;if(p===0x43)return-0}
+  if(!(p&0x80))return{err:'decimal REAL form (not used by Ember+)'};
+  const sign=p&0x40?-1:1,base=(p>>4)&3,F=(p>>2)&3;let el=(p&3)+1,k=1;if(el===4){el=c[1];k=2}
+  if(k+el>c.length)return{err:'REAL exponent runs past the end'};
+  const e=Number(int(c.slice(k,k+el)));let m=0n;for(const v of c.slice(k+el))m=m*256n+BigInt(v);m<<=BigInt(F);
+  if(m===0n)return 0;
+  const bits=m.toString(2).length;
+  const v=sign*Number(m)/2**(bits-1)*2**e;
+  return base?{v,note:`base ${[2,8,16,'?'][base]} flag set (libember ignores it)`}:v}
+function oid(c){const a=[];let x=0;for(const v of c){x=x*128+(v&127);if(!(v&128)){a.push(x);x=0}}return a}
+const fmtNum=v=>typeof v==='bigint'?v.toString():Object.is(v,-0)?'-0':String(v);
+function prim(b,n){
+  const c=b.slice(n.cs,n.ce);
+  if(n.cls!==0)return{s:`[${['UNIVERSAL','APPLICATION','',''][n.cls]||'CONTEXT'} ${n.tag}]`,bad:'expected a value'};
+  switch(n.tag){
+    case 1:return{v:c.length?c[0]!==0:null,s:c.length?(c[0]?'true':'false'):'(empty)',t:'boolean'};
+    case 2:{const v=int(c);return{v,s:fmtNum(v),t:'integer'}}
+    case 4:return{v:c,s:c.length?sp(c):'(empty)',t:'octets'};
+    case 5:return{v:null,s:'null',t:'null'};
+    case 9:{const r=real(c);if(r&&r.err)return{s:'?',bad:r.err,t:'real'};const v=typeof r==='object'?r.v:r;return{v,s:fmtNum(v),t:'real',note:r&&r.note}}
+    case 12:{const s=TD.decode(new Uint8Array(c));return{v:s,s:JSON.stringify(s),t:'string'}}
+    case 13:{const a=oid(c);return{v:a,s:a.join('.')||'(root)',t:'oid'}}
+    default:return{s:sp(c),t:UNI[n.tag]||`UNIVERSAL ${n.tag}`,bad:n.cons?'unexpected constructed value':undefined}}}
+
+// ================= Glow decode (annotates BER nodes) =================
+let B=[];
+function decEl(n){
+  if(n.cls!==1){n.ty=tagText(n);n.bad=n.bad||'expected a Glow element (APPLICATION tag)';return null}
+  const s=APP[n.tag];if(!s){n.ty=`[APPLICATION ${n.tag}]`;n.bad='not a Glow type';return null}
+  n.ty=s.n;const o={type:s.n,f:{},kids:[],node:n};
+  if(n.tag===0){for(const k of n.kids){const r=decEl(k);if(r)o.kids.push(r)}return o}
+  if(s.coll){for(const k of n.kids){if(k.cls===2&&k.tag===0){k.nm='item';if(k.kids[0]){const r=decEl(k.kids[0]);if(r)o.kids.push(r)}}else{k.bad='expected [0] item'}}return o}
+  fields(n,s.f,o);return o}
+function fields(n,F,o){
+  for(const k of n.kids){
+    if(k.cls!==2){k.bad='expected a context-tagged field';continue}
+    const fd=F[k.tag];if(!fd){k.nm=`[${k.tag}]`;k.bad='unknown field for '+(n.ty||'this type');continue}
+    k.nm=fd[0];const inner=k.kids[0];
+    if(!inner){if(!k.cons){k.bad='field must be constructed (explicit tag)'}else k.bad='empty field';continue}
+    o.f[fd[0]]=field(inner,fd[1])}}
+function field(n,kind){
+  if(kind==='ch'){const r=decEl(n);return r?r.kids:[]}
+  if(kind==='el')return decEl(n);
+  if(kind==='q'||kind==='t'){
+    if(!(n.cls===0&&n.tag===16)){n.bad='expected SEQUENCE';return[]}
+    n.ty='SEQUENCE OF';const out=[];
+    for(const k of n.kids){if(k.cls===2&&k.tag===0&&k.kids[0]){k.nm='item';out.push(kind==='q'?decEl(k.kids[0]):val(k.kids[0]))}else k.bad='expected [0] item'}
+    return out}
+  if(kind.startsWith('c:')){const C=CON[kind[2]];if(!(n.cls===0&&n.tag===17)){n.bad='expected SET';return{}}
+    n.ty='SET '+C.n;const o={f:{}};fields(n,C.f,o);return o.f}
+  const p=val(n);
+  if(kind.startsWith('e:')&&p.t==='integer'){const m=EN[kind.slice(2)];const nm=m[p.v];p.e=nm;n.dv=`${p.s} = ${nm||'unknown value'}`;if(!nm)n.bad='value not in the enumeration'}
+  else if(kind==='i'&&p.t!=='integer')n.bad='expected INTEGER';
+  else if(kind==='s'&&p.t!=='string')n.bad='expected UTF8String';
+  else if(kind==='b'&&p.t!=='boolean')n.bad='expected BOOLEAN';
+  else if(kind==='o'&&p.t!=='oid')n.bad='expected RELATIVE-OID';
+  return p}
+function val(n){const p=prim(B,n);n.dv=p.s+(p.note?`  (${p.note})`:'');if(p.bad)n.bad=p.bad;return p}
+
+// ================= element summary =================
+const V=p=>p?p.s:'';
+function walk(o,pp,d,L){
+  if(!o)return;
+  if(['Root','RootElementCollection','ElementCollection','StreamCollection'].includes(o.type)){o.kids.forEach(k=>walk(k,pp,d,L));return}
+  const f=o.f,c=f.contents||{};
+  const path=f.path?f.path.v.join('.'):(f.number&&f.number.t==='integer'?[...pp,f.number.v].join('.'):pp.join('.'));
+  const pa=path?path.split('.').map(Number):pp;
+  const line=(k,cls,text,x)=>L.push({d,k,cls,path,text,x,bad:o.node&&subtreeBad(o.node)});
+  const id=c.identifier?`“${c.identifier.v}”`:'';const ds=c.description?c.description.v:'';
+  const kind=o.type.replace('Qualified','');
+  switch(kind){
+  case 'Command':{const nm=f.number?f.number.e||f.number.s:'?';let t=`${nm} on ${pp.length?pp.join('.'):'root'}`;
+    if(f.dirFieldMask)t+=` · fields: ${f.dirFieldMask.e||f.dirFieldMask.s}`;
+    const inv=f.invocation;if(inv&&inv.f){t+=` · invocation #${V(inv.f.invocationId)||'—'}(${(inv.f.arguments||[]).map(V).join(', ')})`}
+    L.push({d,k:'Command',cls:'c',path:'',text:t,bad:o.node&&subtreeBad(o.node)});return}
+  case 'Parameter':{const bits=[];
+    let v=c.value?c.value.s:'';
+    if(c.value&&c.value.t==='integer'){if(c.enumeration){const en=c.enumeration.v.split('\n');if(en[c.value.v]!=null)v+=` (${en[c.value.v]})`}
+      if(c.enumMap&&c.enumMap.kids){const m=c.enumMap.kids.find(p=>p.f.entryInteger&&p.f.entryInteger.v===c.value.v);if(m)v+=` (${m.f.entryString.v})`}}
+    if(c.type)bits.push(c.type.e||c.type.s);if(c.access)bits.push(c.access.e||c.access.s);
+    if(c.minimum||c.maximum)bits.push(`range ${V(c.minimum)||'…'} to ${V(c.maximum)||'…'}`);
+    if(c.factor)bits.push(`factor ${c.factor.s}`);if(c.step)bits.push(`step ${c.step.s}`);if(c.format)bits.push(`format ${c.format.s}`);
+    if(c.enumeration)bits.push(`enum: ${c.enumeration.v.split('\n').join(' | ')}`);
+    if(c.enumMap&&c.enumMap.kids)bits.push('enumMap: '+c.enumMap.kids.map(p=>`${p.f.entryString?p.f.entryString.v:'?'}=${V(p.f.entryInteger)}`).join(' | '));
+    if(c.default)bits.push(`default ${c.default.s}`);if(c.streamIdentifier)bits.push(`stream ${c.streamIdentifier.s}`);
+    if(c.streamDescriptor&&c.streamDescriptor.f)bits.push(`stream format ${c.streamDescriptor.f.format?c.streamDescriptor.f.format.e:'?'} @${V(c.streamDescriptor.f.offset)}`);
+    if(c.formula)bits.push(`formula ${c.formula.s}`);if(c.isOnline&&c.isOnline.v===false)bits.push('offline');
+    if(c.templateReference)bits.push(`template ${c.templateReference.s}`);if(c.schemaIdentifiers)bits.push(`schema ${c.schemaIdentifiers.s}`);
+    if(ds)bits.unshift(ds);
+    line('Parameter','p',[id,v&&`= ${v}`].filter(Boolean).join(' ')||(f.children?'':'(no contents)'),bits.join(' · '));break}
+  case 'Node':{const bits=[];if(ds)bits.push(ds);if(c.isRoot&&c.isRoot.v)bits.push('root');if(c.isOnline)bits.push(c.isOnline.v?'online':'offline');
+    if(c.templateReference)bits.push(`template ${c.templateReference.s}`);if(c.schemaIdentifiers)bits.push(`schema ${c.schemaIdentifiers.s}`);
+    line('Node','n',id||(f.children?'':'(no contents)'),bits.join(' · '));break}
+  case 'Matrix':{const bits=[];if(ds)bits.push(ds);if(c.type)bits.push(c.type.e);if(c.addressingMode)bits.push(c.addressingMode.e);
+    if(c.targetCount||c.sourceCount)bits.push(`${V(c.targetCount)||'?'} targets × ${V(c.sourceCount)||'?'} sources`);
+    if(c.maximumTotalConnects)bits.push(`max ${c.maximumTotalConnects.s} connects`);if(c.maximumConnectsPerTarget)bits.push(`max ${c.maximumConnectsPerTarget.s} per target`);
+    if(c.parametersLocation)bits.push(`parameters at ${c.parametersLocation.s}`);if(c.gainParameterNumber)bits.push(`gain parameter ${c.gainParameterNumber.s}`);
+    if(c.labels)bits.push('labels: '+c.labels.filter(Boolean).map(l=>`${V(l.f.basePath)} “${l.f.description?l.f.description.v:''}”`).join(', '));
+    if(f.targets)bits.push(`targets: ${f.targets.filter(Boolean).map(t=>V(t.f.number)).join(', ')}`);
+    if(f.sources)bits.push(`sources: ${f.sources.filter(Boolean).map(t=>V(t.f.number)).join(', ')}`);
+    line('Matrix','p',id||(f.connections?`${f.connections.length} connection${f.connections.length===1?'':'s'}`:''),bits.join(' · '));
+    (f.connections||[]).filter(Boolean).forEach(x=>{const s=x.f.sources?x.f.sources.v:[];
+      L.push({d:d+1,k:'Connection',cls:'c',path:'',text:`target ${V(x.f.target)} ← ${s.length?'source'+(s.length>1?'s ':' ')+s.join(', '):'no source'}`,x:[x.f.operation&&x.f.operation.e,x.f.disposition&&x.f.disposition.e].filter(Boolean).join(' · '),bad:subtreeBad(x.node)})});
+    break}
+  case 'Function':{const sig=a=>(a||[]).filter(Boolean).map(t=>`${t.f.name?t.f.name.v+': ':''}${t.f.type?t.f.type.e:'?'}`).join(', ');
+    line('Function','p',f.contents?`${id} (${sig(c.arguments)})${c.result?` → (${sig(c.result)})`:''}`:'',ds);break}
+  case 'Template':{line('Template','n',f.description?f.description.v:'',f.element?`defines a ${f.element.type}`:'');
+    if(f.element)walk(f.element,pa,d+1,L);return}
+  case 'StreamEntry':L.push({d,k:'Stream',cls:'p',path:'',text:`#${V(f.streamIdentifier)} = ${V(f.streamValue)}`,bad:subtreeBad(o.node)});return;
+  case 'InvocationResult':L.push({d,k:'Result',cls:'c',path:'',text:`invocation #${V(f.invocationId)} · ${f.success?(f.success.v?'success':'failed'):'success'}${f.result?` · (${f.result.map(V).join(', ')})`:''}`,bad:subtreeBad(o.node)});return;
+  default:L.push({d,k:o.type,cls:'n',path:'',text:'',bad:subtreeBad(o.node)});return}
+  (f.children||[]).forEach(k=>walk(k,pa,d+1,L))}
+function subtreeBad(n){if(!n)return false;if(n.bad||n.err)return true;return n.kids.some(k=>(k.cls!==1)&&subtreeBad(k))}
+function allBad(n,out=[]){if(n.bad||n.err)out.push(`@${n.o}: ${n.err||n.bad}`);n.kids.forEach(k=>allBad(k,out));return out}
+
+// ================= BER tree rendering =================
+function tagText(n){const cl=n.cls;if(cl===0)return UNI[n.tag]||`UNIVERSAL ${n.tag}`;if(cl===1)return`[APPLICATION ${n.tag}]`;if(cl===2)return`[${n.tag}]`;return`[PRIVATE ${n.tag}]`}
+function treeRows(n,d,base,R){
+  const hdr=B.slice(n.o,n.o+n.hl),len=n.indef?'∞':n.len;
+  // collapse an explicit [k] wrapper around one primitive value
+  if(n.cls===2&&n.kids.length===1&&!n.kids[0].cons&&!n.kids[0].kids.length){
+    const k=n.kids[0];const bytes=B.slice(n.o,n.end);
+    R.push({o:n.o,b:bytes,d,t:`<em>${esc(n.nm||tagText(n))}</em> <i>${esc(tagText(n))} ${esc(tagText(k))}</i> = ${esc(k.dv!=null?k.dv:prim(B,k).s)}`,bad:n.bad||n.err||k.bad||k.err});return}
+  const label=n.cls===1?`<em>${esc(n.ty||tagText(n))}</em> <i>${esc(tagText(n))}</i>`:n.cls===2?`<em>${esc(n.nm||'')}</em> <i>${esc(tagText(n))}</i>`:`<i>${esc(n.ty||tagText(n))}</i>`;
+  if(n.cons||n.kids.length){R.push({o:n.o,b:hdr,d,t:`${label} <i>len ${len}</i>`,bad:n.bad||n.err});n.kids.forEach(k=>treeRows(k,d+1,base,R));if(n.indef&&!n.err)R.push({o:n.ce,b:[0,0],d,t:'<i>end-of-contents</i>'})}
+  else R.push({o:n.o,b:B.slice(n.o,n.end),d,t:`${label} = ${esc(n.dv!=null?n.dv:prim(B,n).s)}`,bad:n.bad||n.err})}
+function treeHTML(nodes){const R=[];nodes.forEach(n=>treeRows(n,0,0,R));
+  return`<div class="tree">${R.map(r=>{const bs=r.b.length>14?sp(r.b.slice(0,14))+' …':sp(r.b);const why=r.bad?`  ⚠ ${esc(r.bad)}`:'';
+    return`<div class="tr${r.bad?' bad':''}"><span class="o">${hx(r.o,4)}</span><span class="b" title="${esc(sp(r.b))}">${bs}</span><span class="d" style="--d:${r.d}">${r.t}${why}</span></div>`}).join('')}</div>`}
+
+// decode a Glow payload → {lines, html, bad, problems}
+function glow(payload){
+  B=payload;const nodes=parseAll(payload);const L=[];
+  for(const n of nodes){const o=decEl(n);if(o)walk(o,[],0,L);if(n.cls===1&&n.tag!==0)n.bad=n.bad||'top level should be Root (60)'}
+  const problems=nodes.flatMap(n=>allBad(n));
+  const els=L.length?`<div class="els">${L.map(l=>`<div class="el${l.bad?' bad':''}" style="padding-left:${l.d*1.4}em"><span class="k ${l.cls}">${esc(l.k)}</span><span class="t">${l.path?`<span class="pa">${esc(l.path)}</span>`:''}${esc(l.text)}${l.x?`<span class="x">${esc(l.x)}</span>`:''}</span></div>`).join('')}</div>`:'<p class="note">No Glow elements decoded.</p>';
+  const tree=`<details class="ber"${openBer?' open':''}><summary>BER tree · ${payload.length} bytes${problems.length?` · <span style="color:var(--car)">${problems.length} problem${problems.length>1?'s':''}</span>`:''}</summary>${treeHTML(nodes)}</details>`;
+  const first=L.find(l=>l.text)||L[0];const brief=first?`${first.k} ${first.path?first.path+' ':''}${first.text}`.trim()+(L.length>1?` (+${L.length-1} more)`:''):'(empty)';
+  return{html:els+tree,bad:problems.length>0,problems,brief}}
+
+// ================= S101 =================
+const CMDN={0:'EmBER packet',1:'Keep-alive request',2:'Keep-alive response'};
+const FLAGS={0xC0:'single packet',0x80:'first packet',0x40:'last packet',0x20:'empty packet',0x00:'middle packet'};
+function scan(b){
+  const items=[];let stray=[];const flush=()=>{if(stray.length){items.push({t:'stray',bytes:stray});stray=[]}};let i=0;
+  while(i<b.length){const x=b[i];
+    if(x===0xFE){flush();let j=i+1;const d=[];let ce=0,inv=0,closed=false;
+      while(j<b.length){const y=b[j];if(y===0xFF){closed=true;j++;break}if(y===0xFE)break;
+        if(y===0xFD){if(j+1<b.length&&b[j+1]!==0xFF&&b[j+1]!==0xFE){d.push(b[j+1]^0x20);ce++;j+=2;continue}inv++;j++;continue}
+        if(y>=0xF8)inv++;d.push(y);j++}
+      items.push({t:'v1',d,ce,inv,closed,wire:j-i});i=j}
+    else if(x===0xF8&&i+1<b.length){flush();const ll=b[i+1]&7;let len=0;for(let q=0;q<ll;q++)len=len*256+(b[i+2+q]??0);const s=i+2+ll;const d=b.slice(s,s+len);
+      items.push({t:'v2',d,len,ll,short:d.length<len});i=Math.max(s+len,i+2)}
+    else{stray.push(x);i++}}
+  flush();return items}
+function s101(m){ // m = S101 message bytes (no framing, no CRC)
+  const h={f:[],err:[]};const need=(n,w)=>{if(m.length<n){h.err.push(`message ends before ${w}`);return false}return true};
+  if(!need(4,'the header'))return h;
+  h.slot=m[0];h.type=m[1];h.cmd=m[2];h.ver=m[3];
+  h.f.push({b:[m[0]],l:'slot',k:'m'},{b:[m[1]],l:m[1]===0x0E?'EmBER msg type':'msg type?',k:m[1]===0x0E?'m':'e'},{b:[m[2]],l:CMDN[m[2]]||'unknown command',k:CMDN[m[2]]?'c':'e'},{b:[m[3]],l:'version',k:'m'});
+  if(m[1]!==0x0E)h.err.push(`message type ${hx(m[1])}, expected 0E`);
+  if(!CMDN[m[2]])h.err.push(`unknown S101 command ${hx(m[2])}`);
+  if(m[2]!==0){if(m.length>4)h.f.push({b:m.slice(4),l:'extra bytes',k:'e'});return h}
+  if(!need(7,'flags/DTD/app-byte count'))return h;
+  h.flags=m[4];h.dtd=m[5];const al=m[6];
+  h.f.push({b:[m[4]],l:FLAGS[m[4]]||'flags?',k:FLAGS[m[4]]!=null?'m':'e'},{b:[m[5]],l:m[5]===1?'DTD Glow':'DTD?',k:m[5]===1?'m':'e'},{b:[al],l:'app bytes',k:'m'});
+  if(m[5]!==1)h.err.push(`DTD ${hx(m[5])}, expected 01 (Glow)`);
+  if(!need(7+al,'the app bytes'))return h;
+  const app=m.slice(7,7+al);if(al)h.f.push({b:app,l:al===2?`Glow ${app[1]}.${app[0]}`:'app bytes',k:'m'});
+  h.glowVer=al===2?`${app[1]}.${app[0]}`:'';
+  h.payload=m.slice(7+al);if(h.payload.length)h.f.push({b:h.payload,l:`payload ${h.payload.length} B`,k:'f',payload:1});
+  return h}
+const rib=cells=>`<div class="rib">${cells.map(c=>`<div class="cell ${c.k}${c.k==='m'?' m':''}"><b>${c.b.length>10?sp(c.b.slice(0,10))+' …':sp(c.b)}</b><span>${esc(c.l)}</span></div>`).join('')}</div>`;
+
+// ================= render =================
+let view='auto',probOnly=false,openBer=false;
+function render(){
+  const s=ta.value,out=document.getElementById('out');
+  try{localStorage.setItem('emberin',s)}catch(e){}
+  const{b,bad}=toBytes(s);
+  if(!b.length){out.innerHTML='<p class="sum small">Paste bytes above or pick an example.</p>';return}
+  const E=[];let frames=0,kas=0,errs=0;
+  const mode=b[0]===0x60?'ber':(b[0]===0x00&&b[1]===0x0E)?'msg':'framed';
+  let pend=null;
+  const addMsg=(m,frameCells,chips,why,extra)=>{
+    const h=s101(m);why.push(...h.err);const cells=[...frameCells.pre,...h.f,...frameCells.post];
+    let title=CMDN[h.cmd]||'S101 message',glowHTML='',brief='',gbad=false;
+    if(h.cmd===1||h.cmd===2){kas++;brief=h.cmd===1?'keep-alive request':'keep-alive response'}
+    if(h.cmd===0&&h.payload){
+      const fl=h.flags;
+      if(fl===0xC0||fl===0x20){if(pend){why.push('previous multi-packet message never finished');pend=null}
+        if(fl===0xC0){const g=glow(h.payload);glowHTML=g.html;brief=g.brief;gbad=g.bad}else brief='empty packet'}
+      else if(fl===0x80){if(pend)why.push('previous multi-packet message never finished');pend={parts:[h.payload],n:1};brief=`first packet · ${h.payload.length} B buffered`}
+      else if(fl===0x00||fl===0x40){if(!pend){why.push('continuation packet without a first packet');brief='orphan packet'}
+        else{pend.parts.push(h.payload);pend.n++;
+          if(fl===0x40){const all=pend.parts.flat();const g=glow(all);glowHTML=`<p class="note">Reassembled from ${pend.n} packets · ${all.length} bytes of BER</p>`+g.html;brief=g.brief;gbad=g.bad;pend=null}
+          else brief=`middle packet · ${pend.parts.flat().length} B buffered`}}
+      else{why.push(`unknown flags ${hx(fl)}`)}
+      if(h.glowVer)chips.push(`<span class="chip">Glow ${esc(h.glowVer)}</span>`)}
+    if(gbad)why.push('BER/Glow problems');
+    const isBad=why.length>0;if(isBad)errs++;
+    chips.push(isBad?`<span class="chip err">${esc(why.join(' · '))}</span>`:'');
+    const html=`<article class="card${isBad?' bad':''}"><div class="hd"><span class="code">${hx(h.cmd??0)}</span><h3>${esc(title)}</h3>${chips.join('')}</div>${rib(cells)}${extra||''}${glowHTML}</article>`;
+    E.push({name:title,sum:brief,bad:isBad,st:why.join(' · '),html,ka:h.cmd})};
+  if(mode==='ber'){const g=glow(b);if(g.bad)errs++;
+    E.push({name:'Glow (bare BER)',sum:g.brief,bad:g.bad,st:g.bad?'BER/Glow problems':'',html:`<article class="card${g.bad?' bad':''}"><div class="hd"><span class="code">60</span><h3>Glow payload</h3><span class="chip warn">bare BER — no S101</span></div>${g.html}${wire(b)}</article>`});frames=1}
+  else if(mode==='msg'){frames=1;const h=s101(b);const fr=frameS101(b);
+    addMsg(b,{pre:[],post:[]},[`<span class="chip warn">S101 message without framing</span>`],[],`<div class="wire"><span class="small">Framed for the wire</span><code>${sp(fr)}</code><button type="button" data-copy="${sp(fr)}">Copy</button></div>`)}
+  else for(const it of scan(b)){
+    if(it.t==='stray'){errs++;E.push({name:'Bytes outside any frame',sum:sp(it.bytes.slice(0,24))+(it.bytes.length>24?' …':''),bad:true,st:`${it.bytes.length} stray`,html:`<article class="card bad"><div class="hd"><span class="code">??</span><h3>Bytes outside any frame</h3><span class="chip err">${it.bytes.length} byte${it.bytes.length>1?'s':''}</span></div>${rib(it.bytes.slice(0,64).map(x=>({b:[x],l:'stray',k:'e'})))}</article>`});continue}
+    frames++;
+    if(it.t==='v1'){const d=it.d;const chips=[],why=[];
+      if(d.length<6){errs++;E.push({name:'Truncated frame',sum:sp(d),bad:true,st:'too short',html:`<article class="card bad"><div class="hd"><span class="code">FE</span><h3>Truncated frame</h3><span class="chip err">only ${d.length} bytes between BOF and EOF</span></div></article>`});continue}
+      const m=d.slice(0,-2),c=d[d.length-2]|d[d.length-1]<<8,exp=(~crc(m))&0xffff,ok=crc(d)===0xF0B8;
+      chips.push(ok?'<span class="chip ok">CRC ✓</span>':'');if(!ok)why.push(`CRC ${hx(c,4)} ≠ ${hx(exp,4)}`);
+      if(it.ce)chips.push(`<span class="chip">${it.ce} byte${it.ce>1?'s':''} escaped</span>`);
+      if(!it.closed)why.push('no EOF (FF)');if(it.inv)why.push(`${it.inv} invalid byte${it.inv>1?'s':''} ≥ F8`);
+      addMsg(m,{pre:[{b:[0xFE],l:'BOF',k:'f'}],post:[{b:[d[d.length-2],d[d.length-1]],l:ok?'CRC ✓':'CRC ✗',k:ok?'f':'e'},...(it.closed?[{b:[0xFF],l:'EOF',k:'f'}]:[])]},chips,why)}
+    else{const why=[];if(it.short)why.push(`length says ${it.len} B, only ${it.d.length} present`);
+      addMsg(it.d,{pre:[{b:[0xF8],l:'BOFNE',k:'f'},{b:[it.ll],l:'length bytes',k:'f'},{b:hxlen(it.len,it.ll),l:`length ${it.len}`,k:'f'}],post:[]},['<span class="chip">non-escaping framing</span>'],why)}}
+  if(pend){errs++;E.push({name:'Unfinished multi-packet message',sum:`${pend.n} packet(s) buffered, no last packet`,bad:true,st:'incomplete',html:`<article class="card bad"><div class="hd"><span class="code">··</span><h3>Unfinished multi-packet message</h3><span class="chip err">${pend.n} packet(s) received, last packet (flags 40) missing</span></div></article>`})}
+  const parts=[`${frames} frame${frames===1?'':'s'}`];if(kas)parts.push(`${kas} keep-alive`);
+  const warn=bad.length?` · ignored odd-length token${bad.length>1?'s':''}: ${esc(bad.join(', '))}`:'';
+  const compact=view==='compact'||(view==='auto'&&E.length>3);
+  let rows=E.map((e,i)=>({...e,i:i+1}));
+  if(compact){const m=[];for(const e of rows){const p=m[m.length-1];if(e.ka===2&&p&&p.ka===1&&!p.reply){p.reply=1;p.sum='keep-alive request → answered';if(e.bad){p.bad=true;p.st=e.st}}else m.push(e)}rows=m;rows.forEach((e,k)=>e.i=k+1)}
+  const shown=rows.filter(e=>!probOnly||e.bad);
+  const tools=E.length>1?`<div class="bar tools">${compact?'<button type="button" data-all="1">Expand all</button><button type="button" data-all="0">Collapse all</button>':''}<label class="chk"><input type="checkbox" id="prob"${probOnly?' checked':''}> Only show problems</label>${view==='auto'?`<span class="small">${compact?'Compact view: more than 3 entries':'Detailed view'} (auto)</span>`:''}</div>`:'';
+  const body=compact?`<div class="clist">${shown.map(e=>{const line=`<span class="n">${e.i}</span><span class="nm">${esc(e.name)}</span><span class="sm">${esc(e.sum)}</span><span class="st ${e.bad?'err':'ok'}">${e.bad?'✗ '+esc(e.st):'✓'}</span>`;
+      return`<details class="row${e.bad?' bad':''}"><summary class="ln">${line}</summary>${e.html}</details>`}).join('')}</div>`:shown.map(e=>e.html).join('');
+  out.innerHTML=`<p class="sum">${b.length} bytes · ${parts.join(' · ')} · ${errs?`<span style="color:var(--car)">${errs} with problems</span>`:'<span style="color:var(--ok)">no problems found</span>'}${warn}</p>`+tools+(shown.length?body:'<p class="small">No problems found.</p>')}
+const hxlen=(v,n)=>{const a=[];for(let q=0;q<n;q++){a.unshift(v&255);v=Math.floor(v/256)}return a};
+function wire(ber){const fr=frameS101([0x00,0x0E,0x00,0x01,0xC0,0x01,0x02,0x32,0x02,...ber]);return`<div class="wire"><span class="small">As a single S101 frame (Glow 2.50)</span><code>${sp(fr)}</code><button type="button" data-copy="${sp(fr)}">Copy</button></div>`}
+
+function toBytes(s){
+  s=s.replace(/0x|\\x/gi,' ').replace(/\b([0-9a-f]{1,2})h\b/gi,'$1');
+  const toks=s.split(/[^0-9a-fA-F]+/).filter(Boolean),b=[],bad=[];
+  for(const t of toks){if(t.length%2){if(t.length===1)b.push(parseInt(t,16));else bad.push(t);continue}for(let i=0;i<t.length;i+=2)b.push(parseInt(t.slice(i,i+2),16))}
+  return{b,bad}}
+
+// ================= encoder (examples are built here so CRCs are right) =================
+const Ln=n=>{if(n<128)return[n];const a=[];while(n){a.unshift(n&255);n=Math.floor(n/256)}return[0x80|a.length,...a]};
+const T=(t,c)=>[t,...Ln(c.length),...c];
+const cat=(...a)=>a.flat();
+const I=v=>{let x=BigInt(v);for(let n=1;n<=8;n++){const lim=1n<<BigInt(8*n-1);if(x>=-lim&&x<lim){const a=[];let y=x<0n?x+(1n<<BigInt(8*n)):x;for(let q=0;q<n;q++){a.unshift(Number(y&255n));y>>=8n}return T(2,a)}}};
+const S=s=>T(12,[...new TextEncoder().encode(s)]);
+const BO=v=>T(1,[v?0xFF:0]);
+const NUL=[5,0];
+const O=a=>T(13,a.flatMap(x=>{const r=[x&127];x=Math.floor(x/128);while(x){r.unshift(0x80|(x&127));x=Math.floor(x/128)}return r}));
+const R=v=>{if(v===0)return T(9,[]);const dv=new DataView(new ArrayBuffer(8));dv.setFloat64(0,v);const bits=dv.getBigUint64(0);
+  const e=Number((bits>>52n)&0x7FFn)-1023;let m=(bits&0xFFFFFFFFFFFFFn)|0x10000000000000n;while((m&0xFFn)===0n)m>>=8n;while((m&1n)===0n)m>>=1n;
+  const eb=I(e).slice(2);const mb=[];while(m){mb.unshift(Number(m&255n));m>>=8n}return T(9,[0x80|(v<0?0x40:0)|(eb.length-1),...eb,...mb])};
+const C=(k,...c)=>T(0xA0+k,cat(...c));
+const A=(n,...c)=>T(0x60+n,cat(...c));
+const SEQ=(...c)=>T(0x30,cat(...c));const SET=(...c)=>T(0x31,cat(...c));
+const ROOT=(...els)=>A(0,A(11,...els.map(e=>C(0,e))));
+const KIDS=(...els)=>C(2,A(4,...els.map(e=>C(0,e))));
+const CMD=(n,mask)=>A(2,C(0,I(n)),mask!=null?C(1,I(mask)):[]);
+function frameS101(m){const c=(~crc(m))&0xffff;const all=[...m,c&255,c>>8],o=[0xFE];for(const x of all){if(x>=0xF8)o.push(0xFD,x^0x20);else o.push(x)}o.push(0xFF);return o}
+const EMB=(ber,flags=0xC0)=>frameS101([0x00,0x0E,0x00,0x01,flags,0x01,0x02,0x32,0x02,...ber]);
+const KA=c=>frameS101([0x00,0x0E,c,0x01]);
+
+const getRoot=ROOT(CMD(32,-1));
+const rootReply=ROOT(
+  A(3,C(0,I(1)),C(1,SET(C(0,S('Router')),C(1,S('Video router')),C(2,BO(true)),C(3,BO(true))))),
+  A(3,C(0,I(2)),C(1,SET(C(0,S('Audio')),C(3,BO(true))))));
+const getNode=ROOT(A(10,C(0,O([1])),KIDS(CMD(32,-1))));
+const nodeReply=ROOT(A(10,C(0,O([1])),KIDS(
+  A(1,C(0,I(1)),C(1,SET(C(0,S('gain')),C(2,R(-20.5)),C(3,R(-60)),C(4,R(12)),C(5,I(3)),C(6,S('%.1f dB')),C(13,I(2))))),
+  A(1,C(0,I(2)),C(1,SET(C(0,S('mode')),C(2,I(1)),C(5,I(3)),C(7,S('Off\nOn\nAuto')),C(13,I(6))))),
+  A(1,C(0,I(3)),C(1,SET(C(0,S('name')),C(2,S('CAM 1')),C(5,I(3)),C(13,I(3))))),
+  A(1,C(0,I(4)),C(1,SET(C(0,S('level')),C(2,I(-18)),C(5,I(1)),C(13,I(1)),C(14,I(4))))),
+  A(13,C(0,I(5)),C(1,SET(C(0,S('matrix')),C(2,I(0)),C(3,I(0)),C(4,I(4)),C(5,I(8)),C(10,SEQ(C(0,A(18,C(0,O([1,5,1000])),C(1,S('Primary')))))))),
+     C(3,SEQ(...[0,1,2,3].map(n=>C(0,A(14,C(0,I(n))))))),C(4,SEQ(...[0,1,2,3,4,5,6,7].map(n=>C(0,A(15,C(0,I(n))))))),
+     C(5,SEQ(C(0,A(16,C(0,I(0)),C(1,O([2])))),C(0,A(16,C(0,I(1)),C(1,O([5]))))))),
+  A(19,C(0,I(6)),C(1,SET(C(0,S('add')),C(1,S('Adds two numbers')),C(2,SEQ(C(0,A(21,C(0,I(1)),C(1,S('a')))),C(0,A(21,C(0,I(1)),C(1,S('b')))))),C(3,SEQ(C(0,A(21,C(0,I(1)),C(1,S('sum'))))))))))));
+const setVal=ROOT(A(9,C(0,O([1,1])),C(1,SET(C(2,R(-12))))));
+const setAck=ROOT(A(9,C(0,O([1,1])),C(1,SET(C(2,R(-12))))));
+const subscribe=ROOT(A(9,C(0,O([1,4])),KIDS(CMD(30))));
+const connect=ROOT(A(17,C(0,O([1,5])),C(5,SEQ(C(0,A(16,C(0,I(2)),C(1,O([6])),C(2,I(0))))))));
+const tally=ROOT(A(17,C(0,O([1,5])),C(5,SEQ(C(0,A(16,C(0,I(2)),C(1,O([6])),C(3,I(1))))))));
+const locked=ROOT(A(17,C(0,O([1,5])),C(5,SEQ(C(0,A(16,C(0,I(3)),C(1,O([1])),C(3,I(3))))))));
+const invoke=ROOT(A(20,C(0,O([1,6])),KIDS(A(2,C(0,I(33)),C(2,A(22,C(0,I(7)),C(1,SEQ(C(0,I(4)),C(0,I(5))))))))));
+const result=A(0,A(23,C(0,I(7)),C(1,BO(true)),C(2,SEQ(C(0,I(9))))));
+const streams=A(0,A(6,C(0,A(5,C(0,I(4)),C(1,I(-18)))),C(0,A(5,C(0,I(5)),C(1,R(-40.5))))));
+const sparse=ROOT(A(10,C(0,O([1])),KIDS(CMD(32,-2))));
+const template=ROOT(A(25,C(0,O([1,9])),C(1,A(1,C(0,I(1)),C(1,SET(C(0,S('gain')),C(5,I(3)),C(13,I(2)),C(3,R(-60)),C(4,R(12)))))),C(2,S('Channel gain template'))),
+  A(10,C(0,O([1,7])),C(1,SET(C(0,S('ch1')),C(5,O([1,9]))))),A(9,C(0,O([1,8])),C(1,SET(C(0,S('meter')),C(2,NUL),C(13,I(2)),C(5,I(1))))));
+// libember-style indefinite lengths
+const indef=[0x60,0x80,0x6B,0x80,0xA0,0x80,0x62,0x80,...C(0,I(32)),...C(1,I(-1)),0,0,0,0,0,0,0,0];
+const multi=(()=>{const p=nodeReply,a=Math.ceil(p.length/3);return[EMB(p.slice(0,a),0x80),EMB(p.slice(a,2*a),0x00),EMB(p.slice(2*a),0x40)].map(sp).join('\n')})();
+const badCrc=(()=>{const f=EMB(getRoot);f[f.length-2]^=0x01;return sp(f)})();
+const ne=(()=>{const m=[0x00,0x0E,0x00,0x01,0xC0,0x01,0x02,0x32,0x02,...getRoot];return sp([0xF8,0x02,m.length>>8,m.length&255,...m])})();
+const session=[KA(1),KA(2),EMB(getRoot),EMB(rootReply),EMB(getNode),...[nodeReply].map(p=>{const a=Math.ceil(p.length/2);return[EMB(p.slice(0,a),0x80),EMB(p.slice(a),0x40)]}).flat(),EMB(subscribe),EMB(setVal),EMB(setAck),EMB(streams),EMB(connect),EMB(tally)].map(sp).join('\n');
+const EX=[
+ ['Sequences',[
+  ['Consumer session (keep-alive, browse, set, stream, route)',session],
+  ['Multi-packet message (3 packets)',multi],
+  ['Keep-alive request + response',sp(KA(1))+'\n'+sp(KA(2))]]],
+ ['Tree browsing',[
+  ['GetDirectory on root',sp(EMB(getRoot))],
+  ['Root nodes reply',sp(EMB(rootReply))],
+  ['GetDirectory on node 1',sp(EMB(getNode))],
+  ['Node 1 contents (parameters, matrix, function)',sp(EMB(nodeReply))],
+  ['Templates and null value (Glow 2.50)',sp(EMB(template))]]],
+ ['Parameters and streams',[
+  ['Set parameter 1.1 to -12',sp(EMB(setVal))],
+  ['Subscribe to parameter 1.4',sp(EMB(subscribe))],
+  ['Stream entries',sp(EMB(streams))]]],
+ ['Matrix',[
+  ['Connect target 2 ← source 6',sp(EMB(connect))],
+  ['Connection tally (modified)',sp(EMB(tally))],
+  ['Target locked',sp(EMB(locked))]]],
+ ['Functions',[
+  ['Invoke add(4, 5)',sp(EMB(invoke))],
+  ['Invocation result',sp(EMB(result))]]],
+ ['Framing and edge cases',[
+  ['Escaped bytes (sparse mask = FE)',sp(EMB(sparse))],
+  ['Bad CRC',badCrc],
+  ['Non-escaping framing (F8)',ne],
+  ['Indefinite-length BER (libember style)',sp(EMB(indef))],
+  ['S101 message without framing',sp([0x00,0x0E,0x00,0x01,0xC0,0x01,0x02,0x32,0x02,...getRoot])],
+  ['Bare BER, no S101',sp(nodeReply)]]]
+];
+
+// ================= wiring =================
+const ta=document.getElementById('in');const exSel=document.getElementById('ex');const flat=[];
+exSel.innerHTML='<option value="">Load an example…</option>'+EX.map(([g,list])=>`<optgroup label="${esc(g)}">${list.map(e=>{flat.push(e);return`<option value="${flat.length-1}">${esc(e[0])}</option>`}).join('')}</optgroup>`).join('');
+exSel.addEventListener('change',()=>{if(exSel.value==='')return;ta.value=flat[+exSel.value][1];render();exSel.value=''});
+document.getElementById('clr').addEventListener('click',()=>{ta.value='';render();ta.focus()});
+ta.addEventListener('input',render);
+document.querySelectorAll('input[name=vw]').forEach(x=>x.addEventListener('change',()=>{if(!x.checked)return;view=x.value;try{localStorage.setItem('emberview',view)}catch(e){}render()}));
+document.getElementById('openber').addEventListener('change',e=>{openBer=e.target.checked;document.querySelectorAll('#out details.ber').forEach(d=>d.open=openBer);try{localStorage.setItem('emberopen',openBer?'1':'0')}catch(err){}});
+const out=document.getElementById('out');
+out.addEventListener('change',e=>{if(e.target.id==='prob'){probOnly=e.target.checked;render()}});
+out.addEventListener('click',async e=>{const a=e.target.closest('[data-all]');if(a){document.querySelectorAll('#out details.row').forEach(d=>d.open=a.dataset.all==='1');return}
+  const b=e.target.closest('[data-copy]');if(!b)return;try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Copied'}catch(err){const c=b.previousElementSibling;const rg=document.createRange();rg.selectNodeContents(c);const s=getSelection();s.removeAllRanges();s.addRange(rg);b.textContent='Selected — press Ctrl+C'}setTimeout(()=>b.textContent='Copy',1600)});
+
+// ================= reference tables =================
+document.getElementById('rs').innerHTML=[
+ ['FE','BOF','Begin of frame (escaping variant). A new BOF always starts a new frame.'],
+ ['FF','EOF','End of frame.'],
+ ['FD','CE','Escape: the next byte is XOR 0x20. Every byte ≥ F8 inside a frame (data and CRC) is sent as FD, byte^20.'],
+ ['F8','BOFNE','Non-escaping variant: F8, a byte whose bits 0–2 give the number of length bytes, the length (MSB first), then the message. No CRC.'],
+ ['CRC','CRC-16','CCITT reflected (poly 0x8408), initial FFFF, inverted, sent low byte first before EOF. Running the CRC over data + CRC gives F0B8.'],
+ ['00','Slot','Sub-device address; normally 00.'],
+ ['0E','Message type','EmBER (00–10 reserved).'],
+ ['00 / 01 / 02','Command','EmBER packet / Keep-alive request / Keep-alive response (a response is mandatory). Keep-alives carry only slot, type, command, version.'],
+ ['01','Version','S101 version 1.'],
+ ['C0 80 00 40 20','Flags','Single packet / first / middle / last of a multi-packet message / empty packet.'],
+ ['01','DTD','Glow.'],
+ ['02 mm MM','App bytes','Count, then minor and major Glow DTD version (e.g. 02 32 02 = Glow 2.50).']
+].map(r=>`<tr><td class="h">${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('');
+const fdesc=F=>Object.entries(F).map(([k,[n,t]])=>`[${k}] ${n}${t.startsWith('c:')?' ('+CON[t[2]].n+')':''}`).join(', ');
+const RT=[...Object.entries(APP).map(([k,s])=>[hx(0x60+ +k),`APPLICATION ${k}`,s.n,s.d||fdesc(s.f)]),...Object.values(CON).map(c=>['31','SET',c.n,fdesc(c.f)]),
+  ['02 09 0C 01 04 05','UNIVERSAL','Value','INTEGER, REAL, UTF8String, BOOLEAN, OCTET STRING, NULL (2.50+)'],['0D','UNIVERSAL 13','RELATIVE-OID','paths and PackedNumbers (connection sources)']];
+const tb=document.getElementById('rt');
+const ref=()=>{const q=document.getElementById('q').value.trim().toLowerCase().replace(/^0x/,'');tb.innerHTML=RT.filter(r=>!q||r.join(' ').toLowerCase().includes(q)).map(r=>`<tr><td class="h">${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td></tr>`).join('')||'<tr><td colspan="4">No match.</td></tr>'};
+document.getElementById('q').addEventListener('input',ref);ref();
+document.getElementById('re').innerHTML=ENU.map(([u,k])=>`<tr><td>${esc(u)}</td><td>${Object.entries(EN[k]).sort((a,b)=>a[0]-b[0]).map(([v,n])=>`<span class="mono">${v}</span> ${esc(n)}`).join(' · ')}</td></tr>`).join('');
+
+let saved=null;try{saved=localStorage.getItem('emberin');const v=localStorage.getItem('emberview');if(['auto','detailed','compact'].includes(v)){view=v;document.getElementById('vw-'+v).checked=true}
+  if(localStorage.getItem('emberopen')==='1'){openBer=true;document.getElementById('openber').checked=true}}catch(e){}
+ta.value=saved||flat[0][1];render();
+}
+</script>
+</body>
+</html>
